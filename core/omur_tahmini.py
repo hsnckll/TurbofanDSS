@@ -117,7 +117,7 @@ def modeli_egit_veya_yukle(senaryo="FD003", yeniden_egit=False):
     gercek_omur = filo_test["kalan_ucus_omru"].to_numpy()
 
     metrikler = {
-        "algoritma": "Rastgele Orman (Random Forest)",
+        "algoritma": "Random Forest",
         "algoritma_kodu": "random_forest",
         "senaryo": senaryo,
         "mae": round(float(mean_absolute_error(gercek_omur, tahminler)), 2),

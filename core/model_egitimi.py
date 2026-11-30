@@ -1,8 +1,8 @@
 # 4 FARKLI MAKİNE ÖĞRENMESİ MODELİ EĞİTİM VE KIYASLAMA MODÜLÜ
 # Bu dosya aynı veri seti (varsayılan FD003) üzerinde 4 farklı algoritmayı eğitir:
-#   1) Doğrusal Regresyon (LinearRegression)
-#   2) Karar Ağacı (DecisionTreeRegressor)
-#   3) Rastgele Orman (RandomForestRegressor)
+#   1) Linear Regression (LinearRegression)
+#   2) Decision Tree (DecisionTreeRegressor)
+#   3) Random Forest (RandomForestRegressor)
 #   4) Gradient Boosting (HistGradientBoostingRegressor)
 # Her modelin MAE, RMSE ve R² başarı puanlarını kıyaslar ve istenen modeli KDS'ye bağlar.
 
@@ -32,22 +32,22 @@ from core.veri_yukleyici import filo_son_durumu_getir, veri_setini_yukle
 # Kıyaslanacak 4 makine öğrenmesi algoritmasının isimleri ve açıklamaları
 ALGORITMA_BILGILERI = {
     "linear_regression": {
-        "ad": "Doğrusal Regresyon (Linear Regression)",
-        "kisa_ad": "Doğrusal Regresyon",
+        "ad": "Linear Regression",
+        "kisa_ad": "Linear Regression",
         "aciklama": "En basit temel model; sensörlerle kalan ömür arasında doğrusal ilişki kurar.",
     },
     "decision_tree": {
-        "ad": "Karar Ağacı (Decision Tree)",
-        "kisa_ad": "Karar Ağacı",
+        "ad": "Decision Tree",
+        "kisa_ad": "Decision Tree",
         "aciklama": "Tek bir karar ağacı ile sensör eşiklerine göre dallanarak tahmin yapar.",
     },
     "random_forest": {
-        "ad": "Rastgele Orman (Random Forest)",
-        "kisa_ad": "Rastgele Orman",
+        "ad": "Random Forest",
+        "kisa_ad": "Random Forest",
         "aciklama": "Yüzlerce karar ağacının ortalamasını alarak kararlı ve güçlü tahmin üretir.",
     },
     "gradient_boosting": {
-        "ad": "Gradient Boosting (HistGradientBoosting)",
+        "ad": "Gradient Boosting",
         "kisa_ad": "Gradient Boosting",
         "aciklama": "Önceki ağacın hatalarını düzelterek ilerleyen yüksek doğruluklu topluluk modeli.",
     },

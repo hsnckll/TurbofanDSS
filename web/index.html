@@ -1,29 +1,26 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="tr" class="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TurbofanDSS — Savaş Uçağı Motoru Karar Destek Sistemi</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <title>Turbofan Engine DSS — Savaş Uçağı Motoru Karar Destek Sistemi</title>
+  <script src="/vendor/tailwindcss.js"></script>
   <script>
     tailwind.config = {
       darkMode: 'class',
       theme: {
         extend: {
           fontFamily: {
-            sans: ['"Plus Jakarta Sans"', '"Segoe UI"', 'system-ui', 'sans-serif'],
-            mono: ['"JetBrains Mono"', 'Consolas', 'monospace'],
+            sans: ['"Segoe UI"', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['"Cascadia Code"', 'Consolas', 'ui-monospace', 'monospace'],
           },
         },
       },
     };
   </script>
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="/vendor/react.production.min.js"></script>
+  <script src="/vendor/react-dom.production.min.js"></script>
+  <script src="/vendor/babel.min.js"></script>
   <style>
     * { box-sizing: border-box; }
     html { font-feature-settings: "cv02", "cv03", "cv04", "cv11"; scroll-behavior: smooth; }
@@ -83,17 +80,11 @@
       { key: 'ucus_sayisi', ad: 'Motor Yaşı (Uçuş)', fayda: false, renk: '#8B5CF6' },
     ];
 
-    const SAATY_DEGERLER = [1/9, 1/8, 1/7, 1/6, 1/5, 1/4, 1/3, 1/2, 1, 2, 3, 4, 5, 6, 7, 8, 9];
-    const SAATY_ETIKET = ['1/9', '1/8', '1/7', '1/6', '1/5', '1/4', '1/3', '1/2', '1 (Eşit)', '2', '3', '4', '5', '6', '7', '8', '9'];
-
-    const IKILI_CIFTLER = [
-      { i: 0, j: 1, a: 'Motor Sağlığı', b: 'Yakıt Verimliliği' },
-      { i: 0, j: 2, a: 'Motor Sağlığı', b: 'Termal Denge' },
-      { i: 0, j: 3, a: 'Motor Sağlığı', b: 'Motor Yaşı' },
-      { i: 1, j: 2, a: 'Yakıt Verimliliği', b: 'Termal Denge' },
-      { i: 1, j: 3, a: 'Yakıt Verimliliği', b: 'Motor Yaşı' },
-      { i: 2, j: 3, a: 'Termal Denge', b: 'Motor Yaşı' },
-    ];
+    const PROFIL_PUANLARI = {
+      dengeli: [5, 3, 3, 2],
+      kritik_gorev: [8, 3, 5, 2],
+      uzun_menzil: [4, 9, 3, 2],
+    };
 
     const GOREV_PROFILLERI = {
       dengeli: {
@@ -131,13 +122,16 @@
       },
     };
 
-    function saatyEnYakinIdx(val) {
-      let best = 8, bestD = Infinity;
-      SAATY_DEGERLER.forEach((v, idx) => {
-        const d = Math.abs(v - val);
-        if (d < bestD) { bestD = d; best = idx; }
-      });
-      return best;
+    function saatyFormat(val) {
+      if (Math.abs(val - 1) < 0.01) return '1';
+      if (Math.abs(val - Math.round(val)) < 0.01) return String(Math.round(val));
+      const inv = 1 / val;
+      if (Math.abs(inv - Math.round(inv)) < 0.01) return `1/${Math.round(inv)}`;
+      for (let d = 2; d <= 9; d++) {
+        const n = Math.round(val * d);
+        if (n >= 1 && Math.abs(val - n / d) < 0.01) return `${n}/${d}`;
+      }
+      return val.toFixed(2);
     }
 
     function ahpHesapla(matris) {
@@ -157,9 +151,15 @@
         lam += aw / w[i];
       }
       lam /= n;
-      const ci = (lam - n) / (n - 1);
+      const ci = Math.max(0, (lam - n) / (n - 1));
       const cr = Math.max(0, ci / 0.90);
-      return { agirliklar: w, cr: Number(cr.toFixed(4)), tutarli: cr < 0.10 };
+      return {
+        agirliklar: w,
+        lam: Number(lam.toFixed(4)),
+        ci: Number(ci.toFixed(4)),
+        cr: Number(cr.toFixed(4)),
+        tutarli: cr < 0.10,
+      };
     }
 
     function topsisSirala(filo, agirliklar) {
@@ -311,9 +311,196 @@
     }
 
     // =========================================================================
+    // ORTAK AI MARKDOWN & GÖMÜLÜ BRİFİNG BİLEŞENLERİ (GROQ KDS ENTEGRASYONU)
+    // =========================================================================
+    function BasitMarkdown({ metin }) {
+      const temiz = String(metin || '').replace(/<br\s*\/?>/gi, '\n');
+      const satirlar = temiz.split('\n');
+      const formatla = (str) => {
+        const parcalar = str.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+        return parcalar.map((p, i) => {
+          if (p.startsWith('**') && p.endsWith('**')) {
+            return <strong key={i} className="font-bold text-slate-900 dark:text-white">{p.slice(2, -2)}</strong>;
+          }
+          if (p.startsWith('`') && p.endsWith('`')) {
+            return <code key={i} className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 font-mono text-[11.5px]">{p.slice(1, -1)}</code>;
+          }
+          return <span key={i}>{p}</span>;
+        });
+      };
+
+      return (
+        <div className="space-y-1.5 leading-relaxed">
+          {satirlar.map((sat, idx) => {
+            const tr = sat.trim();
+            if (!tr || /^\|?[-:\s|]+\|?$/.test(tr)) return <div key={idx} className="h-0.5" />;
+            if (tr.startsWith('### ') || tr.startsWith('## ')) {
+              return <div key={idx} className="font-bold text-slate-900 dark:text-white pt-1">{formatla(tr.replace(/^#+\s*/, ''))}</div>;
+            }
+            if (tr.startsWith('- ') || tr.startsWith('• ') || tr.startsWith('* ')) {
+              return (
+                <div key={idx} className="flex gap-2">
+                  <span className="text-indigo-600 dark:text-sky-400 font-bold shrink-0">•</span>
+                  <span>{formatla(tr.slice(2))}</span>
+                </div>
+              );
+            }
+            return <div key={idx}>{formatla(tr)}</div>;
+          })}
+        </div>
+      );
+    }
+
+    function useAiBrifing({ aktifSekme, seciliUcakId, resetKey }) {
+      const [acik, setAcik] = useState(false);
+      const [yukleniyor, setYukleniyor] = useState(false);
+      const [yanit, setYanit] = useState('');
+      const [meta, setMeta] = useState('');
+      const [sonSoru, setSonSoru] = useState('');
+      const reqIdRef = useRef(0);
+
+      useEffect(() => {
+        reqIdRef.current += 1;
+        setAcik(false);
+        setYukleniyor(false);
+        setYanit('');
+        setMeta('');
+      }, [resetKey]);
+
+      const calistir = useCallback(async (soru, zorla = false) => {
+        if (!zorla && acik && yanit && !yukleniyor) {
+          setAcik(false);
+          return;
+        }
+        setAcik(true);
+        setSonSoru(soru);
+        setYukleniyor(true);
+        const buReq = ++reqIdRef.current;
+        try {
+          const res = await fetch('/api/asistan/sor', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              soru,
+              gecmis: [],
+              secili_ucak_id: seciliUcakId || null,
+              aktif_sekme: aktifSekme,
+            }),
+          });
+          const d = await res.json();
+          if (buReq !== reqIdRef.current) return;
+          const metaEtiket = d.kaynak === 'groq'
+            ? `Groq · ${d.model} · ${d.sure_sn} sn`
+            : `${d.model || 'Yerel Veri Motoru'} · ${d.sure_sn || 0} sn`;
+          setYanit(d.yanit || 'Yanıt alınamadı.');
+          setMeta(metaEtiket);
+        } catch (err) {
+          if (buReq !== reqIdRef.current) return;
+          setYanit('Sunucuya ulaşılamadı: ' + String(err));
+          setMeta('Bağlantı Hatası');
+        } finally {
+          if (buReq === reqIdRef.current) setYukleniyor(false);
+        }
+      }, [acik, yanit, yukleniyor, seciliUcakId, aktifSekme]);
+
+      const kapat = useCallback(() => {
+        reqIdRef.current += 1;
+        setAcik(false);
+        setYukleniyor(false);
+      }, []);
+
+      const yenile = useCallback(() => {
+        if (sonSoru) calistir(sonSoru, true);
+      }, [sonSoru, calistir]);
+
+      return { acik, yukleniyor, yanit, meta, calistir, kapat, yenile };
+    }
+
+    function AiBrifingButonu({ brifing, etiket, soru, boyut = 'sm' }) {
+      const aktif = brifing.acik && !brifing.yukleniyor && Boolean(brifing.yanit);
+      const pad = boyut === 'xs' ? 'px-2.5 py-1 text-[11px]' : 'px-3.5 py-1.5 text-xs';
+      return (
+        <button
+          onClick={() => brifing.calistir(soru)}
+          disabled={brifing.yukleniyor}
+          className={`inline-flex items-center gap-1.5 rounded-xl font-semibold border transition shrink-0 ${pad} ${
+            aktif
+              ? 'bg-slate-900 text-white border-slate-900 dark:bg-sky-500 dark:text-slate-950 dark:border-sky-500'
+              : 'bg-indigo-50/90 text-indigo-700 border-indigo-200/90 hover:bg-indigo-100/80 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30 dark:hover:bg-sky-500/25'
+          } disabled:opacity-70`}
+        >
+          {brifing.yukleniyor ? (
+            <>
+              <span className="w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
+              <span>Analiz ediliyor...</span>
+            </>
+          ) : (
+            <>
+              <span>✦</span>
+              <span>{aktif ? 'AI Yorumunu Gizle' : etiket}</span>
+            </>
+          )}
+        </button>
+      );
+    }
+
+    function AiBrifingKarti({ brifing, baslik, className = '' }) {
+      if (!brifing.acik) return null;
+      return (
+        <div className={`rounded-xl bg-white/95 dark:bg-[#0B1220]/95 border border-indigo-200/80 dark:border-sky-500/30 p-4 shadow-sm ${className}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-5 h-5 rounded-md bg-indigo-600 dark:bg-sky-500 text-white dark:text-slate-950 flex items-center justify-center text-[10px] font-extrabold shrink-0">
+                ✦
+              </span>
+              <span className="text-xs font-bold text-slate-900 dark:text-white truncate">{baslik}</span>
+              {brifing.meta && (
+                <span className="hidden sm:inline-block px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-slate-100 dark:bg-slate-800/90 text-slate-500 dark:text-slate-400">
+                  {brifing.meta}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {!brifing.yukleniyor && (
+                <button
+                  onClick={brifing.yenile}
+                  className="px-2 py-0.5 rounded-lg text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                >
+                  Yenile
+                </button>
+              )}
+              <button
+                onClick={brifing.kapat}
+                className="w-6 h-6 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-bold transition"
+                title="Kapat"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+          {brifing.yukleniyor ? (
+            <div className="space-y-2 py-1">
+              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span className="w-3.5 h-3.5 border-2 border-indigo-500 dark:border-sky-400 border-t-transparent rounded-full animate-spin" />
+                <span>Gerçek FD003 verileri üzerinden AI brifingi hazırlanıyor...</span>
+              </div>
+              <div className="h-2.5 w-5/6 rounded bg-slate-100 dark:bg-slate-800 animate-pulse" />
+              <div className="h-2.5 w-3/4 rounded bg-slate-100 dark:bg-slate-800 animate-pulse" />
+            </div>
+          ) : (
+            <div className="text-[13px] text-slate-700 dark:text-slate-200">
+              <BasitMarkdown metin={brifing.yanit} />
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // =========================================================================
     // 1. EKRAN: GENEL BAKIŞ (FİLO ÖZET PANELİ)
     // =========================================================================
     function EkranGenelBakis({ siraliFilo, onBakimaGit, onSimuleEt }) {
+      const filoBrifing = useAiBrifing({ aktifSekme: 'ozet', resetKey: 'filo-ozet' });
       const stats = useMemo(() => {
         const toplam = siraliFilo.length;
         const uygun = siraliFilo.filter((u) => u.karar === 'GÖREVE UYGUN').length;
@@ -412,13 +599,25 @@
                 <h2 className="text-[15px] font-bold text-slate-900 dark:text-white">Öncelikli Bakım Gerektiren İlk 10 Uçak</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">Herhangi bir uçağa tıklayarak kök neden teşhisini anında açabilirsiniz</p>
               </div>
-              <button
-                onClick={indirCsv}
-                className="px-3.5 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
-              >
-                Tüm Filoyu CSV İndir
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <AiBrifingButonu
+                  brifing={filoBrifing}
+                  etiket="AI Filo Brifingi"
+                  soru="100 uçaklık NASA FD003 filosu için kısa yönetici vardiya brifingi hazırla: genel görev hazırlığı, acil bakımdaki en kritik uçaklar, HPC ile Ön Pervane dağılımı ve bugün ilk alınacak 2 aksiyonu 4 kısa maddede özetle."
+                />
+                <button
+                  onClick={indirCsv}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+                >
+                  Tüm Filoyu CSV İndir
+                </button>
+              </div>
             </div>
+            {filoBrifing.acik && (
+              <div className="px-6 py-4 bg-slate-50/70 dark:bg-slate-900/40 border-b border-slate-100 dark:border-slate-800">
+                <AiBrifingKarti brifing={filoBrifing} baslik="AI Günlük Filo & Vardiya Brifingi" />
+              </div>
+            )}
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
@@ -487,7 +686,8 @@
     function EkranFiloKomutani({ hamFilo, onUcakSec }) {
       const [profil, setProfil] = useState('dengeli');
       const [ozelAcik, setOzelAcik] = useState(false);
-      const [saatyIdx, setSaatyIdx] = useState([10, 10, 11, 8, 10, 10]); // dengeli varsayılan
+      const [matrisAcik, setMatrisAcik] = useState(false);
+      const [kriterPuan, setKriterPuan] = useState(PROFIL_PUANLARI.dengeli);
       const [arama, setArama] = useState('');
       const [filtre, setFiltre] = useState('TUMU');
 
@@ -497,33 +697,29 @@
           setOzelAcik(true);
           return;
         }
-        const m = GOREV_PROFILLERI[kod].matris;
-        setSaatyIdx(IKILI_CIFTLER.map((c) => saatyEnYakinIdx(m[c.i][c.j])));
+        setKriterPuan(PROFIL_PUANLARI[kod] || PROFIL_PUANLARI.dengeli);
       };
 
-      const surguDegistir = (pos, yeniIdx) => {
-        const kopya = [...saatyIdx];
-        kopya[pos] = yeniIdx;
-        setSaatyIdx(kopya);
+      const surguDegistir = (idx, yeniDeger) => {
+        const kopya = [...kriterPuan];
+        kopya[idx] = yeniDeger;
+        setKriterPuan(kopya);
         if (profil !== 'ozel') setProfil('ozel');
       };
 
-      const { agirliklar, cr, tutarli, sirali } = useMemo(() => {
+      const { agirliklar, lam, ci, cr, tutarli, sirali, aktifMatris } = useMemo(() => {
         let matris;
         if (profil !== 'ozel') {
           matris = GOREV_PROFILLERI[profil].matris;
         } else {
-          matris = [[1,1,1,1],[1,1,1,1],[1,1,1,1],[1,1,1,1]];
-          IKILI_CIFTLER.forEach((c, idx) => {
-            const v = SAATY_DEGERLER[saatyIdx[idx]];
-            matris[c.i][c.j] = v;
-            matris[c.j][c.i] = 1 / v;
-          });
+          matris = Array.from({ length: 4 }, (_, i) =>
+            Array.from({ length: 4 }, (_, j) => kriterPuan[i] / kriterPuan[j])
+          );
         }
         const ahp = ahpHesapla(matris);
         const s = topsisSirala(hamFilo, ahp.agirliklar);
-        return { ...ahp, sirali: s };
-      }, [hamFilo, profil, saatyIdx]);
+        return { ...ahp, sirali: s, aktifMatris: matris };
+      }, [hamFilo, profil, kriterPuan]);
 
       const filtrelenmis = useMemo(() => {
         return sirali.filter((u) => {
@@ -548,22 +744,29 @@
               <div>
                 <h2 className="text-[15px] font-bold text-slate-900 dark:text-white">Görev Profili ve AHP Ağırlıkları</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {profil === 'ozel' ? 'Özel ikili karşılaştırma matrisi etkin — 100 uçak anlık yeniden sıralanıyor' : GOREV_PROFILLERI[profil].aciklama}
+                  {profil === 'ozel' ? 'Özel kriter öncelikleri etkin — 100 uçak anlık yeniden sıralanıyor' : GOREV_PROFILLERI[profil].aciklama}
                 </p>
               </div>
-              <div className="flex items-center gap-2.5">
-                <span className={`px-3 py-1 rounded-full text-xs font-mono font-bold ring-1 ring-inset ${
-                  tutarli
-                    ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-400 dark:ring-emerald-500/25'
-                    : 'bg-rose-50 text-rose-700 ring-rose-600/20 dark:bg-rose-500/10 dark:text-rose-400 dark:ring-rose-500/25'
-                }`}>
-                  CR: {cr.toFixed(4)} {tutarli ? '• Tutarlı' : '• Tutarsız'}
-                </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => setMatrisAcik((v) => !v)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                    matrisAcik
+                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-sky-500 dark:text-slate-950 dark:border-sky-500'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {matrisAcik ? '4×4 Matrisi Gizle' : 'AHP 4×4 Matrisi'}
+                </button>
                 <button
                   onClick={() => setOzelAcik((v) => !v)}
-                  className="px-3.5 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                    ozelAcik
+                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-sky-500 dark:text-slate-950 dark:border-sky-500'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  {ozelAcik ? 'Matris Sürgülerini Gizle' : 'Özel AHP Sürgüleri'}
+                  {ozelAcik ? 'Sürgüleri Gizle' : 'Özel AHP Sürgüleri'}
                 </button>
               </div>
             </div>
@@ -607,20 +810,80 @@
               })}
             </div>
 
-            {/* İsteğe Bağlı Açılır 6 Saaty Kaydırıcısı (Sayfayı Kalabalıklaştırmaz!) */}
+            {/* İsteğe Bağlı Açılır 4×4 AHP İkili Karşılaştırma Matrisi */}
+            {matrisAcik && (
+              <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                    AHP İkili Karşılaştırma Matrisi (4×4 Saaty Ölçeği)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Satırdaki kriterin sütundaki kritere göre göreli önem katsayısı (alt üçgen matematiksel tersidir: 1 / aᵢⱼ)
+                  </p>
+                </div>
+
+                <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
+                  <table className="w-full text-center border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200/80 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        <th className="py-2.5 px-4 text-left">Kriter</th>
+                        {KRITERLER.map((kr) => (
+                          <th key={kr.key} className="py-2.5 px-3">{kr.ad}</th>
+                        ))}
+                        <th className="py-2.5 px-4 bg-slate-100/80 dark:bg-slate-800/70 text-slate-800 dark:text-white">Ağırlık (w)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 font-mono tabular">
+                      {KRITERLER.map((rowKr, i) => (
+                        <tr key={rowKr.key} className="bg-white dark:bg-[#111827]">
+                          <td className="py-2.5 px-4 text-left font-sans font-semibold text-slate-800 dark:text-slate-100 bg-slate-50/60 dark:bg-slate-900/40">
+                            {rowKr.ad}
+                          </td>
+                          {KRITERLER.map((colKr, j) => {
+                            const val = aktifMatris[i][j];
+                            const kosegen = i === j;
+                            const ust = i < j;
+                            return (
+                              <td
+                                key={colKr.key}
+                                className={`py-2.5 px-3 ${
+                                  kosegen
+                                    ? 'bg-slate-100/80 dark:bg-slate-800/70 font-bold text-slate-500 dark:text-slate-400'
+                                    : ust
+                                      ? 'font-bold text-blue-700 dark:text-sky-300 bg-blue-50/40 dark:bg-sky-500/5'
+                                      : 'text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                {saatyFormat(val)}
+                              </td>
+                            );
+                          })}
+                          <td className="py-2.5 px-4 font-bold text-slate-900 dark:text-white bg-slate-50/90 dark:bg-slate-800/50">
+                            %{(agirliklar[i] * 100).toFixed(1)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* İsteğe Bağlı Açılır 4 Sade Kriter Öncelik Sürgüsü (1–9 Ölçeği) */}
             {ozelAcik && (
-              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-4">
-                {IKILI_CIFTLER.map((c, idx) => (
-                  <div key={`${c.i}-${c.j}`} className="space-y-1.5">
-                    <div className="flex justify-between text-xs">
-                      <span className="font-medium text-slate-700 dark:text-slate-300">{c.a} ↔ {c.b}</span>
-                      <span className="font-mono font-bold text-blue-600 dark:text-sky-400">{SAATY_ETIKET[saatyIdx[idx]]}</span>
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                {KRITERLER.map((kr, idx) => (
+                  <div key={kr.key} className="space-y-1.5">
+                    <div className="flex justify-between items-baseline text-xs">
+                      <span className="font-medium text-slate-700 dark:text-slate-200">{kr.ad}</span>
+                      <span className="font-mono tabular font-bold text-blue-600 dark:text-sky-400">{kriterPuan[idx]} / 9</span>
                     </div>
                     <input
                       type="range"
-                      min="0"
-                      max={SAATY_DEGERLER.length - 1}
-                      value={saatyIdx[idx]}
+                      min="1"
+                      max="9"
+                      step="1"
+                      value={kriterPuan[idx]}
                       onChange={(e) => surguDegistir(idx, Number(e.target.value))}
                       className="w-full"
                     />
@@ -742,6 +1005,199 @@
     }
 
     // =========================================================================
+    // 3B. SENSÖR BOZULMA TRENDİ BİLEŞENİ (UÇUŞ 1 → SON UÇUŞ ZAMAN SERİSİ)
+    // =========================================================================
+    const TREND_KISA = [
+      { key: 'ana_sikistirici_basinci', kisa: 's11 Basınç' },
+      { key: 'egzoz_turbin_sicakligi', kisa: 's4 Egzoz Isısı' },
+      { key: 'dis_ic_hava_orani', kisa: 's15 Dış/İç Hava' },
+      { key: 'yakit_verim_orani', kisa: 's12 Yakıt Oranı' },
+      { key: 'on_pervane_hizi_rpm', kisa: 's8 Fan Hızı' },
+      { key: 'motor_basinc_orani', kisa: 's10 Basınç Oranı' },
+      { key: 'sogutma_havasi_isi_yuku', kisa: 's17 Isı Yükü' },
+    ];
+
+    function BozulmaTrendiGrafik({ ucakId, arizaTipi }) {
+      const [veri, setVeri] = useState(null);
+      const [yukleniyor, setYukleniyor] = useState(true);
+      const [sensorKey, setSensorKey] = useState('ana_sikistirici_basinci');
+      const [hoverIdx, setHoverIdx] = useState(null);
+      const onbellekRef = useRef({});
+
+      useEffect(() => {
+        setSensorKey(arizaTipi === 'fan' ? 'dis_ic_hava_orani' : 'ana_sikistirici_basinci');
+        setHoverIdx(null);
+        if (onbellekRef.current[ucakId]) {
+          setVeri(onbellekRef.current[ucakId]);
+          setYukleniyor(false);
+          return;
+        }
+        setYukleniyor(true);
+        let iptal = false;
+        fetch(`/api/ucak/gecmis?ucak_id=${ucakId}`)
+          .then((r) => r.json())
+          .then((d) => {
+            if (!iptal) {
+              onbellekRef.current[ucakId] = d;
+              setVeri(d);
+              setYukleniyor(false);
+            }
+          })
+          .catch(() => { if (!iptal) setYukleniyor(false); });
+        return () => { iptal = true; };
+      }, [ucakId, arizaTipi]);
+
+      if (yukleniyor || !veri || !veri.seriler) {
+        return (
+          <div className="h-64 flex items-center justify-center text-xs text-slate-400">
+            Uçak #{ucakId} uçuş geçmişi yükleniyor...
+          </div>
+        );
+      }
+
+      const seri = veri.seriler[sensorKey] || Object.values(veri.seriler)[0];
+      const ucuslar = veri.ucuslar || [];
+      const degerler = seri.degerler || [];
+      const n = degerler.length;
+      const { ort, std } = seri;
+
+      const uyariUst = ort + 1.75 * std;
+      const uyariAlt = ort - 1.75 * std;
+      const kritikUst = ort + 3.0 * std;
+      const kritikAlt = ort - 3.0 * std;
+
+      const minVal = Math.min(...degerler, kritikAlt) - std * 0.45;
+      const maxVal = Math.max(...degerler, kritikUst) + std * 0.45;
+      const span = maxVal - minVal || 1;
+
+      const W = 560, H = 232, PL = 50, PR = 22, PT = 16, PB = 30;
+      const xOf = (i) => PL + (n > 1 ? (i / (n - 1)) * (W - PL - PR) : (W - PL - PR) / 2);
+      const yOf = (v) => PT + ((maxVal - v) / span) * (H - PT - PB);
+
+      const pts = degerler.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
+      const areaPts = `${xOf(0).toFixed(1)},${(H - PB).toFixed(1)} ${pts} ${xOf(n - 1).toFixed(1)},${(H - PB).toFixed(1)}`;
+
+      const sonAbsZ = Math.abs(seri.son_z);
+      const hatRengi = sonAbsZ >= 3.0 ? '#F43F5E' : sonAbsZ >= 1.75 ? '#F59E0B' : '#10B981';
+      const sonDurum = sonAbsZ >= 3.0 ? 'KRİTİK' : sonAbsZ >= 1.75 ? 'UYARI' : 'NORMAL';
+
+      const onMouseMove = (e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const relX = ((e.clientX - rect.left) / rect.width) * W;
+        const t = Math.max(0, Math.min(1, (relX - PL) / (W - PL - PR)));
+        setHoverIdx(Math.round(t * (n - 1)));
+      };
+
+      const hVal = hoverIdx !== null ? degerler[hoverIdx] : null;
+      const hUcus = hoverIdx !== null ? ucuslar[hoverIdx] : null;
+      const hZ = hVal !== null ? ((hVal - ort) / std) : null;
+
+      return (
+        <div className="space-y-3.5 pt-1">
+          {/* Sensör Seçici Hapları */}
+          <div className="flex flex-wrap gap-1.5">
+            {TREND_KISA.map((tk) => (
+              <button
+                key={tk.key}
+                onClick={() => { setSensorKey(tk.key); setHoverIdx(null); }}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                  sensorKey === tk.key
+                    ? 'bg-slate-900 text-white dark:bg-sky-500/20 dark:text-sky-300 dark:ring-1 dark:ring-sky-400/50'
+                    : 'bg-slate-100/80 dark:bg-slate-800/70 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {tk.kisa}
+              </button>
+            ))}
+          </div>
+
+          {/* Üst Anlık Bilgi / Hover Okuma */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+            <span className="text-slate-500 dark:text-slate-400">
+              {seri.ad} · Sağlıklı Ort: <b className="text-slate-700 dark:text-slate-200">{ort.toFixed(2)}</b>
+            </span>
+            {hoverIdx !== null ? (
+              <span className="px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-bold">
+                Uçuş #{hUcus}: {hVal.toFixed(2)} ({hZ >= 0 ? '+' : ''}{hZ.toFixed(2)}σ)
+              </span>
+            ) : (
+              <span className="text-slate-400">Grafik üzerinde gezerek her uçuşu inceleyin</span>
+            )}
+          </div>
+
+          {/* Retina Vektör Zaman Serisi SVG */}
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            className="w-full h-auto select-none cursor-crosshair"
+            onMouseMove={onMouseMove}
+            onMouseLeave={() => setHoverIdx(null)}
+          >
+            <defs>
+              <linearGradient id={`tg_${ucakId}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={hatRengi} stopOpacity="0.22" />
+                <stop offset="100%" stopColor={hatRengi} stopOpacity="0.01" />
+              </linearGradient>
+            </defs>
+
+            {/* Sağlıklı Referans Bandı (±1.75σ) */}
+            <rect
+              x={PL}
+              y={Math.min(yOf(uyariUst), yOf(uyariAlt))}
+              width={W - PL - PR}
+              height={Math.max(2, Math.abs(yOf(uyariAlt) - yOf(uyariUst)))}
+              fill="#10B981"
+              opacity="0.10"
+            />
+            {/* Sağlıklı Ortalama Çizgisi */}
+            <line x1={PL} y1={yOf(ort)} x2={W - PR} y2={yOf(ort)} stroke="#10B981" strokeWidth="1" strokeDasharray="3 3" opacity="0.7" />
+
+            {/* Kritik Alarm Çizgileri (±3.0σ) */}
+            <line x1={PL} y1={yOf(kritikUst)} x2={W - PR} y2={yOf(kritikUst)} stroke="#F43F5E" strokeWidth="1" strokeDasharray="4 4" opacity="0.6" />
+            <line x1={PL} y1={yOf(kritikAlt)} x2={W - PR} y2={yOf(kritikAlt)} stroke="#F43F5E" strokeWidth="1" strokeDasharray="4 4" opacity="0.6" />
+
+            {/* Y Ekseni Etiketleri */}
+            {[kritikUst, ort, kritikAlt].map((v, i) => (
+              <text key={i} x={PL - 6} y={yOf(v) + 3} textAnchor="end" fontSize="9" className="fill-slate-400 font-mono">
+                {v.toFixed(v > 100 ? 0 : 2)}
+              </text>
+            ))}
+
+            {/* X Ekseni Etiketleri */}
+            {[0, Math.floor((n - 1) / 2), n - 1].map((idx, i) => (
+              <text key={i} x={xOf(idx)} y={H - 10} textAnchor="middle" fontSize="9" className="fill-slate-400 font-mono">
+                Uçuş {ucuslar[idx]}
+              </text>
+            ))}
+
+            {/* Alan Dolgusu + Ana Trend Çizgisi */}
+            <polygon points={areaPts} fill={`url(#tg_${ucakId})`} />
+            <polyline fill="none" stroke={hatRengi} strokeWidth="2.1" strokeLinejoin="round" strokeLinecap="round" points={pts} />
+
+            {/* Son Uçuş Vurgusu */}
+            <circle cx={xOf(n - 1)} cy={yOf(degerler[n - 1])} r="4.5" fill={hatRengi} stroke="#FFFFFF" strokeWidth="1.5" />
+
+            {/* Hover İşaretçisi */}
+            {hoverIdx !== null && (
+              <g>
+                <line x1={xOf(hoverIdx)} y1={PT} x2={xOf(hoverIdx)} y2={H - PB} stroke="currentColor" strokeWidth="1" strokeDasharray="2 2" className="text-slate-400" />
+                <circle cx={xOf(hoverIdx)} cy={yOf(hVal)} r="5" fill={hatRengi} stroke="#FFFFFF" strokeWidth="2" />
+              </g>
+            )}
+          </svg>
+
+          {/* 1 Satırlık Net Özet */}
+          <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <b>Uçak #{ucakId}</b>, 1. uçuşta <b className="font-mono">{seri.ilk_deger.toFixed(2)}</b> ({seri.ilk_z >= 0 ? '+' : ''}{seri.ilk_z}σ) ile başlayıp{' '}
+              <b>{veri.toplam_ucus}. uçuşta</b> <b className="font-mono">{seri.son_deger.toFixed(2)}</b> ({seri.son_z >= 0 ? '+' : ''}{seri.son_z}σ) seviyesine ulaştı.
+            </span>
+            <DurumRozeti metin={sonDurum} />
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
     // 3. EKRAN: ROL 2 — BAKIM MÜHENDİSİ (KÖK NEDEN TEŞHİSİ & CANLI SÜRGÜLER)
     // =========================================================================
     const TEST_SENSORLERI = [
@@ -836,6 +1292,17 @@
       const planliMi = rapor.bakim_aciliyeti.includes('PLANLI');
 
       const maksZ = Math.max(4.2, ...anlikZListesi.slice(0, 10).map((x) => Math.abs(x.z_skoru))) * 1.1;
+      const hpcVeyaFanVar = /sıkıştırıcı|hpc|pervane|fan/i.test(kok.alt_sistem || '');
+      const saglikliMotorMu = !acilMi && !planliMi && !hpcVeyaFanVar;
+      const yanBelirtiListesi = (rapor.yan_belirtiler || []).map((y) => y.bolge).join(', ');
+      const teknikAiSoru = saglikliMotorMu
+        ? `Uçak #${ucak.ucak_id} şu an SAĞLIKLI durumda (sağlık %${saglik.toFixed(1)}, tahmini ömür ${tahminiOmur.toFixed(1)} uçuş). KUSUR ARAMA VE ARIZA UYDURMA. Tam 3 kısa maddede: (1) Sistemin izlediği 2 arıza modu olan Ana Hava Sıkıştırıcı (HPC) ve Ön Pervane (Fan) tarafında hiçbir arıza belirtisi olmadığını ve motorun göreve tam hazır olduğunu, (2) tüm sensörlerin normal sınırlar içinde kaldığını, (3) ekstra bakım gerekmediğini ve yalnızca standart uçuş öncesi rutin kontrolün yeterli olduğunu net belirt.`
+        : `Uçak #${ucak.ucak_id} için kısa, sade ve gereksiz detaysız teknik bakım değerlendirmesi yap. Tespit edilen kök arıza: ${kok.alt_sistem} (sağlık %${saglik.toFixed(1)}, tahmini ömür ${tahminiOmur.toFixed(1)} uçuş).${yanBelirtiListesi ? ` Gözlenen ikincil yan belirti (ayrı arıza değil, Z-skoru sapması): ${yanBelirtiListesi}.` : ''} Tam 3 kısa maddede: (1) Tespit edilen kök arıza ve uçuş aciliyeti, (2) bu arızayı kanıtlayan temel 1-2 sensör sapması${yanBelirtiListesi ? ' ve ikincil yan belirtinin ayrı arıza olmayıp bu kök arızanın Z-skoru yan etkisi olduğu' : ''}, (3) bakım ekibinin hangarda yapacağı tek net öncelikli işlem.`;
+      const teknikBrifing = useAiBrifing({
+        aktifSekme: 'bakim',
+        seciliUcakId: ucak.ucak_id,
+        resetKey: `${ucak.ucak_id}-${kok.alt_sistem}`,
+      });
 
       return (
         <div className="space-y-6">
@@ -878,7 +1345,7 @@
                   </span>
                 </div>
                 <h2 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-                  {kok.alt_sistem}
+                  {saglikliMotorMu ? 'Sağlıklı Motor — Arıza Tespit Edilmedi' : kok.alt_sistem}
                   <span className="ml-2.5 text-sm font-mono font-bold opacity-75">%{kok.guven_yuzdesi} Güven</span>
                 </h2>
                 <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">{kok.olasi_ariza}</p>
@@ -902,14 +1369,32 @@
               </div>
             </div>
 
-            {rapor.yan_belirtiler && rapor.yan_belirtiler.length > 0 && (
-              <div className="mt-4 pt-3.5 border-t border-black/5 dark:border-white/10 text-xs text-slate-600 dark:text-slate-400 flex flex-wrap gap-x-6 gap-y-1">
-                <span className="font-semibold text-slate-700 dark:text-slate-300">İkincil Yan Belirtiler (Ayrı Arıza Değil):</span>
-                {rapor.yan_belirtiler.map((y) => (
-                  <span key={y.bolge}>• {y.bolge}</span>
-                ))}
+            <div className="mt-4 pt-3.5 border-t border-black/5 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-600 dark:text-slate-400 flex flex-wrap gap-x-5 gap-y-1">
+                {rapor.yan_belirtiler && rapor.yan_belirtiler.length > 0 ? (
+                  <>
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">İkincil Yan Belirtiler (Ayrı Arıza Değil):</span>
+                    {rapor.yan_belirtiler.map((y) => (
+                      <span key={y.bolge}>• {y.bolge}</span>
+                    ))}
+                  </>
+                ) : (
+                  <span>NASA FD003 kapsamı: Yalnızca <strong className="font-semibold text-slate-700 dark:text-slate-200">Ana Hava Sıkıştırıcı (HPC)</strong> ve <strong className="font-semibold text-slate-700 dark:text-slate-200">Ön Pervane (Fan)</strong> kök arızaları izlenir.</span>
+                )}
               </div>
-            )}
+              <AiBrifingButonu
+                brifing={teknikBrifing}
+                etiket="AI Teknik Yorum"
+                boyut="xs"
+                soru={teknikAiSoru}
+              />
+            </div>
+
+            <AiBrifingKarti
+              brifing={teknikBrifing}
+              baslik={`Uçak #${ucak.ucak_id} — AI Teknik Teşhis Değerlendirmesi`}
+              className="mt-3.5"
+            />
           </div>
 
           {/* 2 Sütun: Sol Z-Skoru Görseli/Tablosu (62%) | Sağ Canlı 7 Sensör Sürgüleri (38%) */}
@@ -917,26 +1402,40 @@
             <div className="lg:col-span-7 bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/90 rounded-2xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-[15px] font-bold text-slate-900 dark:text-white">Sensör Z-Skoru Sapmaları</h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Sağlıklı motor ortalamasına göre kaç standart sapma (σ) uzaklaştığı</p>
+                  <h3 className="text-[15px] font-bold text-slate-900 dark:text-white">
+                    {gorunum === 'trend' ? 'Sensör Bozulma Trendi (Uçuş Geçmişi)' : 'Sensör Z-Skoru Sapmaları'}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {gorunum === 'trend'
+                      ? `1. uçuştan ${ucak.ucus_sayisi}. uçuşa kadar gerçek zaman serisi ve alarm eşikleri`
+                      : 'Sağlıklı motor ortalamasına göre kaç standart sapma (σ) uzaklaştığı'}
+                  </p>
                 </div>
                 <div className="inline-flex rounded-xl p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800">
                   <button
                     onClick={() => setGorunum('grafik')}
                     className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${gorunum === 'grafik' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500'}`}
                   >
-                    Grafik
+                    Z-Skoru
+                  </button>
+                  <button
+                    onClick={() => setGorunum('trend')}
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${gorunum === 'trend' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500'}`}
+                  >
+                    Bozulma Trendi
                   </button>
                   <button
                     onClick={() => setGorunum('tablo')}
                     className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${gorunum === 'tablo' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500'}`}
                   >
-                    16 Sensör Tablosu
+                    16 Sensör
                   </button>
                 </div>
               </div>
 
-              {gorunum === 'grafik' ? (
+              {gorunum === 'trend' ? (
+                <BozulmaTrendiGrafik ucakId={ucak.ucak_id} arizaTipi={ucak.ariza_tipi} />
+              ) : gorunum === 'grafik' ? (
                 <div className="space-y-3 pt-1">
                   {/* Eşik Açıklaması */}
                   <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono px-1">
@@ -1084,10 +1583,6 @@
       const [yedekUs, setYedekUs] = useState(220);
       const [mod, setMod] = useState('standart');
       const [senaryo, setSenaryo] = useState('sikistirici_asinmasi');
-      const [manuelAcik, setManuelAcik] = useState(false);
-      const [ekSic, setEkSic] = useState(0);
-      const [ekBas, setEkBas] = useState(0);
-      const [ekYak, setEkYak] = useState(0);
       const [sonuc, setSonuc] = useState(null);
 
       const ucak = useMemo(() => hamFilo.find((u) => u.ucak_id === seciliUcakId) || hamFilo[0], [hamFilo, seciliUcakId]);
@@ -1101,10 +1596,6 @@
           if (abortRef.current) abortRef.current.abort();
           const ctrl = new AbortController();
           abortRef.current = ctrl;
-          const ozel = {};
-          if (ekSic > 0) ozel.egzoz_turbin_sicakligi = ucak.sensorler.egzoz_turbin_sicakligi + ekSic;
-          if (ekBas > 0) ozel.ana_sikistirici_basinci = ucak.sensorler.ana_sikistirici_basinci + ekBas;
-          if (ekYak > 0) ozel.yakit_verim_orani = ucak.sensorler.yakit_verim_orani - ekYak;
           try {
             const res = await fetch('/api/pilot/simulasyon', {
               method: 'POST',
@@ -1116,7 +1607,7 @@
                 en_yakin_us_km: yedekUs,
                 ucus_modu: mod,
                 senaryo_adi: senaryo,
-                ozel_sensor_degisimleri: Object.keys(ozel).length ? ozel : null,
+                ozel_sensor_degisimleri: null,
               }),
               signal: ctrl.signal,
             });
@@ -1124,10 +1615,16 @@
           } catch (_) {}
         }, 70);
         return () => clearTimeout(timerRef.current);
-      }, [ucak, yakit, hedef, yedekUs, mod, senaryo, ekSic, ekBas, ekYak]);
+      }, [ucak, yakit, hedef, yedekUs, mod, senaryo]);
 
       const maxKm = sonuc ? Math.max(sonuc.maksimum_menzil_km, hedef, yedekUs, 100) : 1000;
       const maxKg = sonuc ? Math.max(sonuc.mevcut_yakit_kg, sonuc.gerekli_yakit_hedef_kg, sonuc.gerekli_yakit_us_kg, 500) : 3500;
+      const pilotResetKey = `${seciliUcakId}-${senaryo}-${mod}-${yakit}-${hedef}-${yedekUs}`;
+      const taktikBrifing = useAiBrifing({
+        aktifSekme: 'pilot',
+        seciliUcakId,
+        resetKey: pilotResetKey,
+      });
 
       return (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -1212,32 +1709,6 @@
                 ))}
               </div>
             </div>
-
-            {/* Açılır Manuel Sapmalar */}
-            <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                onClick={() => setManuelAcik((v) => !v)}
-                className="text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-              >
-                {manuelAcik ? '− Ek Manuel Sensör Sapmalarını Gizle' : '+ Ek Manuel Sensör Sapması Ekle'}
-              </button>
-              {manuelAcik && (
-                <div className="mt-3 space-y-3">
-                  <div>
-                    <div className="flex justify-between text-xs"><span>Ek Egzoz Sıcaklığı</span><span className="font-mono font-bold">+{ekSic}</span></div>
-                    <input type="range" min="0" max="40" value={ekSic} onChange={(e) => setEkSic(Number(e.target.value))} className="w-full" />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-xs"><span>Ek Sıkıştırıcı Basıncı</span><span className="font-mono font-bold">+{ekBas.toFixed(2)}</span></div>
-                    <input type="range" min="0" max="1.5" step="0.05" value={ekBas} onChange={(e) => setEkBas(Number(e.target.value))} className="w-full" />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-xs"><span>Ek Yakıt Akış / Basınç Sapması (s12)</span><span className="font-mono font-bold">-{ekYak.toFixed(1)}</span></div>
-                    <input type="range" min="0" max="3.0" step="0.1" value={ekYak} onChange={(e) => setEkYak(Number(e.target.value))} className="w-full" />
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
 
           {/* Sağ: Pilot Kararı ve Menzil/Yakıt Görselleri */}
@@ -1252,16 +1723,29 @@
                       ? 'bg-amber-50/80 border-amber-200 dark:bg-amber-950/30 dark:border-amber-900/60'
                       : 'bg-emerald-50/80 border-emerald-200 dark:bg-emerald-950/30 dark:border-emerald-900/60'
                 }`}>
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <span className="text-[11px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">
                       Pilot Karar Önerisi · Uçak #{sonuc.ucak_id}
                     </span>
-                    <DurumRozeti metin={`RİSK: ${sonuc.risk_seviyesi}`} />
+                    <div className="flex items-center gap-2">
+                      <DurumRozeti metin={`RİSK: ${sonuc.risk_seviyesi}`} />
+                      <AiBrifingButonu
+                        brifing={taktikBrifing}
+                        etiket="AI Taktik Yorum"
+                        boyut="xs"
+                        soru={`Pilot simülasyonundaki Uçak #${sonuc.ucak_id} için kısa taktik uçuş güvenliği değerlendirmesi yap. Senaryo: ${senaryo}, uçuş modu: ${mod}, yakıt ${yakit} kg, hedef ${hedef} km, yedek üs ${yedekUs} km, sistem kararı "${sonuc.pilot_karari}" (Risk: ${sonuc.risk_seviyesi}, yeni sağlık %${sonuc.yeni_saglik}, kalan ömür ${sonuc.yeni_omur} uçuş, maksimum menzil ${sonuc.maksimum_menzil_km} km). Pilotun neden bu kararı uygulaması gerektiğini ve öncelikli eylem adımını 3 kısa maddede açıkla.`}
+                      />
+                    </div>
                   </div>
                   <div className="mt-2 text-2xl sm:text-[26px] font-extrabold tracking-tight text-slate-900 dark:text-white">
                     {sonuc.pilot_karari}
                   </div>
                   <p className="mt-1.5 text-sm text-slate-700 dark:text-slate-300 leading-relaxed">{sonuc.karar_gerekcesi}</p>
+                  <AiBrifingKarti
+                    brifing={taktikBrifing}
+                    baslik={`Uçak #${sonuc.ucak_id} — AI Taktik Uçuş Değerlendirmesi`}
+                    className="mt-4"
+                  />
                 </div>
 
                 {/* 4 Önce → Sonra Metriği */}
@@ -1382,13 +1866,12 @@
               <h2 className="text-[15px] font-bold text-slate-900 dark:text-white">4 Makine Öğrenmesi Modeli Kıyaslaması</h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">Herhangi bir modele tıklayarak tüm KDS ekranlarını o modelle anında besleyebilirsiniz</p>
             </div>
-            <button
-              disabled={egitiliyor}
-              onClick={() => modelCalistir('dortlu', aktifKod)}
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white dark:bg-sky-500 dark:text-slate-950 hover:opacity-90 disabled:opacity-50 transition"
-            >
-              {egitiliyor ? 'Modeller Eğitiliyor...' : '4 Modeli Yeniden Eğit & Kıyasla'}
-            </button>
+            {egitiliyor && (
+              <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                <span className="w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                Model değiştiriliyor...
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1508,6 +1991,209 @@
     }
 
     // =========================================================================
+    // 6. CTRL+K AI KOMUT & KARAR PALETİ (ÜST MENÜDEN AÇILAN MERKEZİ MODAL)
+    // =========================================================================
+    function AiKomutPaleti({ acik, onKapat, groqAktif, groqModel, aktifSekme, seciliUcakId }) {
+      const [girdi, setGirdi] = useState('');
+      const [yukleniyor, setYukleniyor] = useState(false);
+      const [kayitlar, setKayitlar] = useState([]);
+      const inputRef = useRef(null);
+      const listeSonuRef = useRef(null);
+
+      useEffect(() => {
+        if (acik) {
+          setTimeout(() => { if (inputRef.current) inputRef.current.focus(); }, 40);
+        }
+      }, [acik]);
+
+      useEffect(() => {
+        if (acik && listeSonuRef.current) {
+          listeSonuRef.current.scrollIntoView({ behavior: 'smooth' });
+        }
+      }, [kayitlar, yukleniyor, acik]);
+
+      const hazirKomutlar = useMemo(() => [
+        {
+          kategori: 'Aktif Uçak',
+          metin: `Uçak #${seciliUcakId} için teknik kök neden ve bakım değerlendirmesi yap`,
+        },
+        {
+          kategori: 'Karşılaştırma',
+          metin: 'Uçak #50 (HPC) ile Uçak #82 (Ön Pervane) arasındaki temel sensör ve arıza farkı ne?',
+        },
+        {
+          kategori: 'AHP–TOPSIS',
+          metin: 'Uzun menzil görev profilinde neden Uçak #37 lider seçildi?',
+        },
+        {
+          kategori: 'Vardiya Brifingi',
+          metin: 'Acil bakımdaki en kritik uçaklar için kısa günlük vardiya brifingi oluştur',
+        },
+      ], [seciliUcakId]);
+
+      const gonder = async (soruMetni) => {
+        const temiz = (soruMetni ?? girdi).trim();
+        if (!temiz || yukleniyor) return;
+        setGirdi('');
+        const gecmis = kayitlar.slice(-3).flatMap((k) => [
+          { role: 'user', content: k.soru },
+          { role: 'assistant', content: k.yanit },
+        ]);
+        const geciciId = Date.now();
+        setKayitlar((prev) => [...prev, { id: geciciId, soru: temiz, yanit: '', meta: '', bekliyor: true }]);
+        setYukleniyor(true);
+        try {
+          const res = await fetch('/api/asistan/sor', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              soru: temiz,
+              gecmis,
+              secili_ucak_id: seciliUcakId,
+              aktif_sekme: aktifSekme,
+            }),
+          });
+          const d = await res.json();
+          const metaEtiket = d.kaynak === 'groq'
+            ? `Groq · ${d.model} · ${d.sure_sn} sn`
+            : `${d.model || 'Yerel Veri Motoru'} · ${d.sure_sn || 0} sn`;
+          setKayitlar((prev) =>
+            prev.map((k) => (k.id === geciciId ? { ...k, yanit: d.yanit || 'Yanıt alınamadı.', meta: metaEtiket, bekliyor: false } : k))
+          );
+        } catch (err) {
+          setKayitlar((prev) =>
+            prev.map((k) => (k.id === geciciId ? { ...k, yanit: 'Sunucuya ulaşılamadı: ' + String(err), meta: 'Hata', bekliyor: false } : k))
+          );
+        } finally {
+          setYukleniyor(false);
+        }
+      };
+
+      if (!acik) return null;
+
+      return (
+        <div
+          onClick={onKapat}
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-sm flex items-start justify-center pt-[8vh] px-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[680px] max-h-[82vh] bg-white dark:bg-[#0F172A] border border-slate-200/90 dark:border-slate-700/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+          >
+            {/* Üst Komut Giriş Satırı */}
+            <form
+              onSubmit={(e) => { e.preventDefault(); gonder(); }}
+              className="px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3"
+            >
+              <div className="w-7 h-7 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 flex items-center justify-center text-xs font-extrabold shrink-0">
+                ✦
+              </div>
+              <input
+                ref={inputRef}
+                type="text"
+                value={girdi}
+                onChange={(e) => setGirdi(e.target.value)}
+                placeholder="Filo, görev profili veya herhangi bir uçak (#50, #82...) hakkında sorun..."
+                className="flex-1 bg-transparent text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none"
+              />
+              {girdi.trim() && (
+                <button
+                  type="submit"
+                  disabled={yukleniyor}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-900 text-white dark:bg-sky-500 dark:text-slate-950 disabled:opacity-40 transition shrink-0"
+                >
+                  Analiz Et
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onKapat}
+                title="Kapat"
+                className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold transition shrink-0"
+              >
+                ✕
+              </button>
+            </form>
+
+            {/* Orta Alan: Hızlı Komutlar veya Analiz Kartları */}
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+              {kayitlar.length === 0 ? (
+                <div className="space-y-2">
+                  <div className="px-1 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                    Hızlı KDS Komutları
+                  </div>
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800/80 rounded-xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+                    {hazirKomutlar.map((k) => (
+                      <button
+                        key={k.metin}
+                        type="button"
+                        disabled={yukleniyor}
+                        onClick={() => gonder(k.metin)}
+                        className="w-full px-4 py-3 text-left flex items-center justify-between gap-4 bg-white dark:bg-slate-900/40 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition group"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="text-indigo-500 dark:text-sky-400 text-xs font-bold group-hover:translate-x-0.5 transition-transform">→</span>
+                          <span className="text-[13px] font-medium text-slate-700 dark:text-slate-200 truncate">{k.metin}</span>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shrink-0">
+                          {k.kategori}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {kayitlar.map((k) => (
+                    <div
+                      key={k.id}
+                      className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 overflow-hidden"
+                    >
+                      <div className="px-4 py-2.5 bg-slate-100/70 dark:bg-slate-800/60 border-b border-slate-200/60 dark:border-slate-800 flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-800 dark:text-slate-100">{k.soru}</span>
+                        {k.meta && <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 shrink-0">{k.meta}</span>}
+                      </div>
+                      <div className="px-4 py-3.5 text-[13.5px] text-slate-700 dark:text-slate-200">
+                        {k.bekliyor ? (
+                          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                            <span className="w-3.5 h-3.5 border-2 border-indigo-500 dark:border-sky-400 border-t-transparent rounded-full animate-spin" />
+                            <span>NASA FD003 telemetrisi analiz ediliyor...</span>
+                          </div>
+                        ) : (
+                          <BasitMarkdown metin={k.yanit} />
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  <div ref={listeSonuRef} />
+                </div>
+              )}
+            </div>
+
+            {/* Alt Durum Çubuğu */}
+            <div className="px-5 py-2.5 bg-slate-50/90 dark:bg-slate-900/80 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="flex items-center gap-2">
+                <span className={`w-1.5 h-1.5 rounded-full ${groqAktif ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                <span className="font-mono">
+                  {groqAktif ? `Groq · ${groqModel}` : 'Yerel Veri Motoru'}
+                </span>
+              </div>
+              {kayitlar.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setKayitlar([])}
+                  className="font-semibold text-indigo-600 dark:text-sky-400 hover:underline"
+                >
+                  Yeni Sorgu
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
     // ANA UYGULAMA KAPSAYICISI (TEMİZ ÜST MENÜ + AÇIK/KOYU TEMA)
     // =========================================================================
     const SEKMELER = [
@@ -1524,16 +2210,34 @@
       const [sekme, setSekme] = useState('ozet');
       const [seciliUcak, setSeciliUcak] = useState(50);
       const [pilotUcak, setPilotUcak] = useState(37);
-      const [koyuTema, setKoyuTema] = useState(false);
+      const [koyuTema, setKoyuTema] = useState(true);
+      const [paletAcik, setPaletAcik] = useState(false);
+      const [groqDurum, setGroqDurum] = useState({ aktif: false, model: 'Groq AI' });
 
       useEffect(() => {
         document.documentElement.classList.toggle('dark', koyuTema);
       }, [koyuTema]);
 
       useEffect(() => {
+        const onKeyDown = (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            setPaletAcik((v) => !v);
+          } else if (e.key === 'Escape') {
+            setPaletAcik(false);
+          }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+      }, []);
+
+      useEffect(() => {
         fetch('/api/bootstrap')
           .then((r) => r.json())
-          .then((d) => setVeri(d))
+          .then((d) => {
+            setVeri(d);
+            setGroqDurum({ aktif: Boolean(d.groq_aktif), model: d.groq_model || 'Groq AI' });
+          })
           .catch((e) => setHata(String(e)));
       }, []);
 
@@ -1560,7 +2264,7 @@
         return (
           <div className="min-h-screen flex items-center justify-center gap-3 text-slate-500">
             <div className="w-5 h-5 border-2 border-slate-900 dark:border-sky-400 border-t-transparent rounded-full animate-spin" />
-            <span className="text-sm font-medium">TurbofanDSS verileri yükleniyor...</span>
+            <span className="text-sm font-medium">Turbofan Engine DSS verileri yükleniyor...</span>
           </div>
         );
       }
@@ -1571,14 +2275,14 @@
         <div className="min-h-screen flex flex-col">
           {/* Üst Sade Sabit Navigasyon Çubuğu */}
           <header className="sticky top-0 z-30 bg-white/85 dark:bg-[#090D16]/85 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80">
-            <div className="max-w-[1320px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
+            <div className="max-w-[1320px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-3">
               {/* Sol Marka */}
               <div className="flex items-center gap-3 shrink-0">
                 <div className="w-8 h-8 rounded-xl bg-slate-900 dark:bg-sky-500 flex items-center justify-center text-white dark:text-slate-950 font-extrabold text-sm">
                   T
                 </div>
                 <div className="leading-tight">
-                  <div className="text-sm font-extrabold tracking-tight text-slate-900 dark:text-white">TurbofanDSS</div>
+                  <div className="text-sm font-extrabold tracking-tight text-slate-900 dark:text-white">Turbofan Engine DSS</div>
                   <div className="text-[10.5px] font-medium text-slate-400">NASA FD003 · KDS</div>
                 </div>
               </div>
@@ -1600,12 +2304,20 @@
                 ))}
               </nav>
 
-              {/* Sağ Aktif Model Rozeti + Tema Butonu */}
-              <div className="flex items-center gap-2.5 shrink-0">
-                <span className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-mono font-semibold bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-800">
+              {/* Sağ Model Rozeti + Ctrl+K AI Komut Tetikleyicisi + Tema */}
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-800">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                   {m.kisa_ad || 'Gradient Boosting'} · MAE {m.mae}
                 </span>
+                <button
+                  onClick={() => setPaletAcik(true)}
+                  title="AI Analiz"
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white dark:bg-sky-500/15 dark:text-sky-200 border border-slate-900 dark:border-sky-500/35 hover:opacity-90 transition shadow-sm"
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${groqDurum.aktif ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                  <span>✦ AI Analiz</span>
+                </button>
                 <button
                   onClick={() => setKoyuTema((v) => !v)}
                   className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
@@ -1644,6 +2356,16 @@
               <EkranMLModelleri modelBilgi={veri.model} onModelDegisti={setVeri} />
             )}
           </main>
+
+          {/* Merkezi Ctrl+K AI Komut & Karar Paleti */}
+          <AiKomutPaleti
+            acik={paletAcik}
+            onKapat={() => setPaletAcik(false)}
+            groqAktif={groqDurum.aktif}
+            groqModel={groqDurum.model}
+            aktifSekme={sekme}
+            seciliUcakId={sekme === 'pilot' ? pilotUcak : seciliUcak}
+          />
         </div>
       );
     }
